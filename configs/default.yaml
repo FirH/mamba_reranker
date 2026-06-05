@@ -11,7 +11,7 @@ model:
   dtype: "float32"
 
 extraction:
-  # null -> auto-select [n//3, n//2, 2n//3] (early-mid, mid, late-mid layers).
+  # null -> auto-select all layers [0 .. num_layers-1].
   layer_indices: null
   max_length: 512
   separator: "<|endoftext|>"
