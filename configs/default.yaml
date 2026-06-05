@@ -16,7 +16,7 @@ extraction:
   max_length: 512
   separator: "<|endoftext|>"
   # Documents per forward pass. Increase for faster throughput; VRAM scales linearly.
-  batch_size: 1
+  batch_size: 8
 
 rrf:
   # Cormack, Clarke & Buettcher (2009) default.
