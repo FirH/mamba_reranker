@@ -171,14 +171,12 @@ def _resolve_device(device: str | torch.device) -> torch.device:
 
 
 def _default_layer_indices(num_layers: int) -> list[int]:
-    """Select [n//3, n//2, 2n//3] — the early-mid, mid, and late-mid Mamba blocks.
+    """Return all layer indices [0, 1, ..., num_layers-1].
 
-    Mid-to-late SSM layers are empirically the most information-dense (to be validated in
-    the ablation suite), so selectivity signal is read from that band rather than the
-    first or last layer. Duplicates (in shallow models) are de-duplicated.
+    Using all layers aggregates selectivity signal across the full depth of the model,
+    avoiding any bias introduced by hand-picking early-, mid-, or late-layer bands.
     """
-    raw = [num_layers // 3, num_layers // 2, 2 * num_layers // 3]
-    return sorted({max(0, min(num_layers - 1, idx)) for idx in raw})  # clamp each index into [0, num_layers-1] to guard against edge cases in very shallow models (e.g. 1-layer model would otherwise request index 1); the set {} de-duplicates indices that collide after integer division
+    return list(range(num_layers))
 
 
 class MambaProjectionExtractor:
@@ -216,7 +214,7 @@ class MambaProjectionExtractor:
             model: A ``MambaForCausalLM`` (HuggingFace, eager path).
             tokenizer: GPT-NeoX tokenizer; optional if only :meth:`score_input_ids` is
                 used with an explicit ``sep_pos``.
-            layer_indices: Blocks to hook; ``None`` -> ``[n//3, n//2, 2n//3]``.
+            layer_indices: Blocks to hook; ``None`` -> all layers ``[0 .. num_layers-1]``.
             max_length: Truncation length for the ``{query} <sep> {document}`` string.
             separator: Separator string (``<|endoftext|>`` for GPT-NeoX).
             device: Target device; ``None`` infers from the model's parameters.
@@ -267,7 +265,7 @@ class MambaProjectionExtractor:
 
         Args:
             model_name: HF id, e.g. ``"state-spaces/mamba-370m-hf"``.
-            layer_indices: See :meth:`__init__`.
+            layer_indices: Blocks to hook; ``None`` -> all layers ``[0 .. num_layers-1]``.
             max_length: See :meth:`__init__`.
             separator: See :meth:`__init__`.
             device: ``"auto"`` / ``"cpu"`` / ``"cuda"`` / a ``torch.device``.
