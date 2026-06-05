@@ -1,0 +1,79 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1.2in]{geometry}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+
+\section*{Retrieval Evaluation \quad (\texttt{evaluator.py})}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{TruncateRun}}
+\begin{algorithmic}[1]
+\Require
+  run $\mathcal{R} = \{q_i \mapsto \{d_j \mapsto \sigma_{ij}\}\}$;\; cutoff $K \in \mathbb{Z}_{>0}$
+\Ensure
+  truncated run $\mathcal{R}' = \{q_i \mapsto \{d_j \mapsto \sigma_{ij}\}\}$
+  retaining at most $K$ documents per query
+\State $\mathcal{R}' \gets \{\}$
+\For{each query $q_i \in \mathcal{R}$}
+  \State $\mathrm{top}_K \gets
+         \mathrm{sort}\!\left(\mathcal{R}[q_i].\mathrm{items}(),\;
+           \mathrm{key} = (-\sigma_{ij},\; d_j)\right)[{:}K]$
+         \Comment{descending score; doc\_id tie-break}
+  \State $\mathcal{R}'[q_i] \gets \mathrm{dict}(\mathrm{top}_K)$
+\EndFor
+\State \Return $\mathcal{R}'$
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{Evaluate}}
+\begin{algorithmic}[1]
+\Require
+  qrels $\mathcal{Q} = \{q_i \mapsto \{d_j \mapsto \ell_{ij}\}\}$;\;
+  run $\mathcal{R} = \{q_i \mapsto \{d_j \mapsto \sigma_{ij}\}\}$;\;
+  NDCG cutoffs $\mathcal{K}_{\mathrm{ndcg}}$;\; MRR cutoffs $\mathcal{K}_{\mathrm{mrr}}$;\;
+  positive threshold $\theta \geq 1$
+\Ensure
+  metrics dict
+  $\bigl\{\texttt{"NDCG@}K\texttt{"} \mapsto \bar{n}_K,\;
+           \texttt{"MRR@}K\texttt{"}  \mapsto \bar{m}_K
+  \bigr\}$
+\State \textbf{if} $\mathcal{R} = \{\}$ \textbf{then} \Return all metrics as $0.0$
+\State \textit{--- NDCG@K (graded relevance) ---}
+\For{each $K \in \mathcal{K}_{\mathrm{ndcg}}$}
+  \State $\{q_i \mapsto n_{K,i}\} \gets
+         \mathrm{pytrec\_eval}(\mathcal{Q},\;\mathcal{R},\;
+           \texttt{"ndcg\_cut.}K\texttt{"})$
+  \State $\bar{n}_K \gets \mathrm{Mean}\!\left(\{n_{K,i}\}\right)$
+\EndFor
+\State \textit{--- MRR@K (binary relevance) ---}
+\State $\mathcal{Q}^{\mathrm{bin}} \gets
+       \bigl\{q_i \mapsto
+         \bigl\{d_j \mapsto \mathbf{1}[\ell_{ij} \geq \theta]\bigr\}
+       \bigr\}$
+       \Comment{binarize at threshold $\theta$}
+\For{each $K \in \mathcal{K}_{\mathrm{mrr}}$}
+  \State $\mathcal{R}^{(K)} \gets \Call{TruncateRun}{\mathcal{R},\; K}$
+  \State $\{q_i \mapsto m_{K,i}\} \gets
+         \mathrm{pytrec\_eval}(\mathcal{Q}^{\mathrm{bin}},\;\mathcal{R}^{(K)},\;
+           \texttt{"recip\_rank"})$
+  \State $\bar{m}_K \gets \mathrm{Mean}\!\left(\{m_{K,i}\}\right)$
+\EndFor
+\State \Return
+  $\bigl\{
+    \texttt{"NDCG@}K\texttt{"}: \bar{n}_K \;\forall K \in \mathcal{K}_{\mathrm{ndcg}},\;
+    \texttt{"MRR@}K\texttt{"}:  \bar{m}_K \;\forall K \in \mathcal{K}_{\mathrm{mrr}}
+  \bigr\}$
+\end{algorithmic}
+\end{algorithm}
+
+\end{document}

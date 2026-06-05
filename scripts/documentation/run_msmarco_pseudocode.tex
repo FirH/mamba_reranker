@@ -1,0 +1,56 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1.2in]{geometry}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+
+\section*{MS MARCO Passage Reranking Entry Point \quad (\texttt{run\_msmarco.py})}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{RunMSMARCO}}
+\begin{algorithmic}[1]
+\Require
+  config path $\xi_{\mathrm{path}}$ (default: \texttt{configs/default.yaml});\;
+  flag $\texttt{smoke} \in \{\mathrm{True},\,\mathrm{False}\}$;\;
+  query limit $\ell$ (or \texttt{None});\;
+  BM25 candidate count $K$ (default: 1000);\;
+  optional TREC run file path $\phi$;\;
+  device string $\delta$;\;
+  flag $\texttt{fast}$ (skip baseline ablations)
+\Ensure
+  ablation table $\mathcal{T}$
+  (side effects: printed metrics, \texttt{ablation\_table.csv}, \texttt{vram\_log.csv})
+\State $\xi \gets \Call{LoadConfig}{\xi_{\mathrm{path}}}$
+\State $\Call{SetSeed}{\xi[\texttt{"seed"}]}$
+\If{$\texttt{smoke}$}
+  \State $\mathcal{E} \gets \Call{BuildSmokeExtractor}{\;}$
+         \Comment{tiny 4-layer Mamba, CPU, no download}
+  \State $(\mathcal{C},\; \mathcal{Q},\; P) \gets \Call{BuildSyntheticDataset}{\;}$
+  \State $\xi[\texttt{"ablation"}][\texttt{"skip\_baselines"}] \gets \mathrm{True}$
+\Else
+  \State $\mathcal{E} \gets
+         \texttt{MambaProjectionExtractor}.\Call{FromPretrained}{
+           \xi[\texttt{"model"}][\texttt{"name"}],\;
+           \mathrm{device}{=}\delta,\;
+           \mathrm{dtype}{=}\xi[\texttt{"model"}][\texttt{"dtype"}]}$
+  \State $(\mathcal{C},\; \mathcal{Q},\; P) \gets
+         \Call{LoadRealQueriesCandidates}{
+           \texttt{"msmarco-passage/dev/small"},\; K,\; \ell,\; \phi}$
+         \Comment{6{,}980 queries, binary $\{0,1\}$ relevance}
+  \If{$\texttt{fast}$}
+    \State $\xi[\texttt{"ablation"}][\texttt{"skip\_baselines"}] \gets \mathrm{True}$
+  \EndIf
+\EndIf
+\State \Return $\Call{RunFullExperiment}{\mathcal{E},\;\mathcal{C},\;\mathcal{Q},\;P,\;\xi,\;
+       \texttt{"MS MARCO dev/small"}}$
+\end{algorithmic}
+\end{algorithm}
+
+\end{document}

@@ -1,0 +1,69 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1.2in]{geometry}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+
+\section*{Dataset Pre-Download \quad (\texttt{download\_datasets.py})}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{DownloadCorpus}}
+\begin{algorithmic}[1]
+\Require
+  dataset identifier $\mathrm{id}$ (e.g.\ \texttt{"msmarco-passage"})
+\Ensure
+  MS MARCO passage corpus downloaded ($\sim$900\,MB) and
+  \texttt{pklz4} docstore index built ($\sim$3\,GB)
+  to the \texttt{ir\_datasets} cache directory
+\State $\mathrm{ds} \gets \texttt{ir\_datasets.load}(\mathrm{id})$
+\For{each document $d \in \mathrm{ds}.\texttt{docs\_iter}()$}
+  \State \textbf{no-op} \Comment{iterate to trigger corpus download and cache population}
+\EndFor
+\State $\mathrm{ds}.\texttt{docs\_store}()$
+  \Comment{build docstore B-tree index for O(1) passage lookup}
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{DownloadQueriesAndQrels}}
+\begin{algorithmic}[1]
+\Require
+  dataset identifier $\mathrm{id}$
+\Ensure
+  queries and qrels downloaded and cached for $\mathrm{id}$
+\State $\mathrm{ds} \gets \texttt{ir\_datasets.load}(\mathrm{id})$
+\For{each query $q \in \mathrm{ds}.\texttt{queries\_iter}()$}
+  \State \textbf{no-op} \Comment{trigger query file download}
+\EndFor
+\For{each qrel $r \in \mathrm{ds}.\texttt{qrels\_iter}()$}
+  \State \textbf{no-op} \Comment{trigger qrel file download}
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{DownloadDatasets}}
+\begin{algorithmic}[1]
+\Require
+  (none: downloads to the default \texttt{ir\_datasets} cache)
+\Ensure
+  all required corpora, queries, and qrels present in local cache
+\State \Call{DownloadQueriesAndQrels}{\texttt{"msmarco-passage/dev/small"}}
+       \Comment{MS MARCO dev queries \& binary qrels}
+\State \Call{DownloadCorpus}{\texttt{"msmarco-passage"}}
+       \Comment{full passage corpus + docstore; largest step ($\sim$4\,GB total)}
+\State \Call{DownloadQueriesAndQrels}{\texttt{"msmarco-passage/trec-dl-2019/judged"}}
+       \Comment{TREC DL19 queries \& graded qrels}
+\end{algorithmic}
+\end{algorithm}
+
+\end{document}

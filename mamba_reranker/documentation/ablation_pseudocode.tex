@@ -1,0 +1,135 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1.2in]{geometry}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+
+\section*{Selectivity-Matrix Ablations \quad (\texttt{ablation.py})}
+
+The following constants define the seven non-empty ranker subsets evaluated:
+\[
+  \texttt{ABLATION\_RANKERS} =
+  \left\{
+  \begin{array}{l@{\;\mapsto\;}l}
+    \texttt{delta\_only} & \{r_\Delta\} \\
+    \texttt{B\_only}     & \{r_B\}      \\
+    \texttt{C\_only}     & \{r_C\}      \\
+    \texttt{delta\_B}    & \{r_\Delta, r_B\} \\
+    \texttt{delta\_C}    & \{r_\Delta, r_C\} \\
+    \texttt{B\_C}        & \{r_B, r_C\} \\
+    \texttt{full}        & \{r_\Delta, r_B, r_C\}
+  \end{array}
+  \right.
+\]
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{BuildRun}}
+\begin{algorithmic}[1]
+\Require
+  per-query rankings
+  $\Pi = \{q_i \mapsto \{r_j \mapsto \{d_k \mapsto \rho_{ijk}\}\}\}$;\;
+  ranker subset $S \subseteq \{r_\Delta, r_B, r_C\}$;\;
+  RRF fuser $\mathcal{F}$
+\Ensure
+  TREC-style run $\mathcal{R} = \{q_i \mapsto \{d_k \mapsto f_{ik}\}\}$
+\State $\mathcal{R} \gets \{\}$
+\For{each query $q_i \in \Pi$}
+  \State $\mathrm{chosen} \gets
+         \{r_j \mapsto \Pi[q_i][r_j] \mid r_j \in S\}$
+  \State $\mathrm{fused} \gets \mathcal{F}.\Call{RRFRank}{\mathrm{chosen}}$
+  \State $\mathcal{R}[q_i] \gets
+         \{d_k \mapsto f \mid (d_k, f) \in \mathrm{fused}\}$
+\EndFor
+\State \Return $\mathcal{R}$
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{RunFusionAblations}}
+\begin{algorithmic}[1]
+\Require
+  per-query rankings $\Pi$;\;
+  qrels $\mathcal{Q}$;\;
+  evaluator $\mathcal{E}$;\; RRF fuser $\mathcal{F}$
+\Ensure
+  ablation table
+  $\mathcal{T} = \{\texttt{ablation\_name} \mapsto \mathrm{metrics\_dict}\}$
+\State $\mathcal{T} \gets \{\}$
+\For{each $(\texttt{name},\; S) \in \texttt{ABLATION\_RANKERS}$}
+  \State $\mathcal{R} \gets \Call{BuildRun}{\Pi,\; S,\; \mathcal{F}}$
+  \State $\mathcal{T}[\texttt{name}] \gets \mathcal{E}.\Call{Evaluate}{\mathcal{Q},\; \mathcal{R}}$
+\EndFor
+\State \Return $\mathcal{T}$
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{RunNullQuery}}
+\begin{algorithmic}[1]
+\Require
+  document scorer $\mathcal{D}$;\;
+  queries \& candidates $\mathcal{C} = \{q_i \mapsto (q_i^{\mathrm{text}}, [(d_k, t_k)])\}$;\;
+  qrels $\mathcal{Q}$;\; null text $n$ (default: \texttt{"N/A"});\;
+  evaluator $\mathcal{E}$;\; RRF fuser $\mathcal{F}$
+\Ensure
+  metrics dict for the \texttt{full} fusion under the null-query baseline
+\State $\Pi \gets \{\}$
+\For{each $q_i \in \mathcal{C}$}
+  \State $(\,\_\,,\, \mathrm{cands}) \gets \mathcal{C}[q_i]$
+  \State $\mathcal{S} \gets \mathcal{D}.\Call{ScoreCandidates}{n,\; \mathrm{cands}}$
+         \Comment{replace real query with placeholder $n$}
+  \State $\Pi[q_i] \gets \Call{RankAll}{\mathcal{S}}$
+\EndFor
+\State $\mathcal{R} \gets \Call{BuildRun}{\Pi,\; \{r_\Delta, r_B, r_C\},\; \mathcal{F}}$
+\State \Return $\mathcal{E}.\Call{Evaluate}{\mathcal{Q},\; \mathcal{R}}$
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{RunResampleQuery}}
+\begin{algorithmic}[1]
+\Require
+  document scorer $\mathcal{D}$;\;
+  queries \& candidates $\mathcal{C}$;\;
+  query pool $P = [q^{(1)},\ldots,q^{(M)}]$;\;
+  qrels $\mathcal{Q}$;\; $n_{\mathrm{res}}$ resamples;\; seed;\;
+  evaluator $\mathcal{E}$;\; RRF fuser $\mathcal{F}$
+\Ensure
+  metrics dict for the \texttt{full} fusion under the resampled-query baseline
+\State $\omega \gets \mathrm{Random}(\mathrm{seed})$;\quad $\Pi \gets \{\}$
+\For{each $q_i \in \mathcal{C}$}
+  \State $(\,\_\,,\, \mathrm{cands}) \gets \mathcal{C}[q_i]$
+  \State $P' \gets \omega.\mathrm{sample}\!\left(P,\;\min(n_{\mathrm{res}},\,|P|)\right)$
+  \State $\mathrm{sums} \gets
+         \{d_k \mapsto [0.0,\,0.0,\,0.0] \mid (d_k,\,\_) \in \mathrm{cands}\}$
+  \For{each $q^* \in P'$}
+    \For{each $\mathrm{cs} \in \mathcal{D}.\Call{ScoreCandidates}{q^*,\;\mathrm{cands}}$}
+      \State $\mathrm{sums}[\mathrm{cs}.d] \mathrel{+}=
+             [\mathrm{cs}.s_{\Delta},\;\mathrm{cs}.s_B,\;\mathrm{cs}.s_C]$
+    \EndFor
+  \EndFor
+  \State $n \gets |P'|$
+  \State $\mathrm{avg} \gets
+         \bigl[\texttt{CandidateScore}\!\left(d_k,\;
+           \tfrac{\mathrm{sums}[d_k][0]}{n},\;
+           \tfrac{\mathrm{sums}[d_k][1]}{n},\;
+           \tfrac{\mathrm{sums}[d_k][2]}{n}
+         \right) \mid d_k \in \mathrm{sums}\bigr]$
+  \State $\Pi[q_i] \gets \Call{RankAll}{\mathrm{avg}}$
+\EndFor
+\State $\mathcal{R} \gets \Call{BuildRun}{\Pi,\; \{r_\Delta, r_B, r_C\},\; \mathcal{F}}$
+\State \Return $\mathcal{E}.\Call{Evaluate}{\mathcal{Q},\; \mathcal{R}}$
+\end{algorithmic}
+\end{algorithm}
+
+\end{document}

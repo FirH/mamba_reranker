@@ -1,0 +1,87 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1.2in]{geometry}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+
+\section*{Query-Document Pair Construction \quad (\texttt{pair\_builder.py})}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{FormatInput}}
+\begin{algorithmic}[1]
+\Require
+  query string $q$;\; document string $d$;\; separator $\mathrm{sep}$
+  (default: \texttt{<|endoftext|>})
+\Ensure
+  formatted model input string
+\State \Return $q \mathbin{\|} \text{``\,''} \mathbin{\|} \mathrm{sep} \mathbin{\|} \text{``\,''} \mathbin{\|} d$
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{ClassifyLabel}}
+\begin{algorithmic}[1]
+\Require
+  qrel relevance label $\ell \in \mathbb{Z}_{\geq 0}$
+\Ensure
+  binary pair type $\tau \in \{\texttt{"positive"},\,\texttt{"negative"}\}$
+\If{$\ell \geq 1$}
+  \State \Return \texttt{"positive"}
+\Else
+  \State \Return \texttt{"negative"}
+\EndIf
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{BuildPair}}
+\begin{algorithmic}[1]
+\Require
+  query identifier $\mathrm{qid}$;\; query text $q$;\;
+  document identifier $\mathrm{did}$;\; document text $d$;\;
+  qrel label $\ell \in \mathbb{Z}_{\geq 0}$
+\Ensure
+  \texttt{Pair}$(\mathrm{qid}, q, \mathrm{did}, d, \ell, \tau)$ with pair type
+  $\tau \in \{\texttt{"positive"},\,\texttt{"negative"}\}$
+\State $\tau \gets \Call{ClassifyLabel}{\ell}$
+\State \Return $\texttt{Pair}(\mathrm{qid},\; q,\; \mathrm{did},\; d,\; \ell,\; \tau)$
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{BuildGraded}}
+\begin{algorithmic}[1]
+\Require
+  query identifier $\mathrm{qid}$;\; query text $q$;\;
+  graded documents $\mathcal{G} = [(\ell_i, d_i, t_i)]_i$
+  where $\ell_i$ is the TREC DL19 grade $\in \{0,1,2,3\}$,
+  $d_i$ is the document id, and $t_i$ is the document text;\;
+  instance-private RNG $\omega$
+\Ensure
+  one \texttt{Pair} per distinct grade, ordered by ascending grade
+\State $\mathcal{B} \gets \mathrm{defaultdict}([\,])$
+\For{each $(\ell_i,\, d_i,\, t_i) \in \mathcal{G}$}
+  \State $\mathcal{B}[\ell_i].\mathrm{append}((d_i,\, t_i))$
+         \Comment{group documents by grade level}
+\EndFor
+\State $\mathrm{pairs} \gets [\,]$
+\For{each grade $\ell$ in $\mathrm{sort}(\mathrm{keys}(\mathcal{B}))$}
+  \State $(d^*,\, t^*) \gets \omega.\mathrm{choice}\!\left(\mathcal{B}[\ell]\right)$
+         \Comment{sample one document per grade using isolated RNG}
+  \State $\mathrm{pairs}.\mathrm{append}\!\left(\texttt{Pair}(\mathrm{qid},\; q,\; d^*,\; t^*,\; \ell,\; \texttt{"graded"})\right)$
+\EndFor
+\State \Return $\mathrm{pairs}$
+\end{algorithmic}
+\end{algorithm}
+
+\end{document}

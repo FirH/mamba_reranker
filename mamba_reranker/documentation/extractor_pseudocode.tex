@@ -1,0 +1,140 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1.2in]{geometry}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+
+\section*{Selectivity-Matrix Extraction \quad (\texttt{extractor.py})}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{SplitXProj}}
+\begin{algorithmic}[1]
+\Require
+  $\mathbf{x} \in \mathbb{R}^{1 \times L \times (r + 2N)}$: raw output of the \texttt{x\_proj}
+  linear layer; $r = \texttt{dt\_rank}$, $N = \texttt{d\_state}$
+\Ensure
+  $\Delta_t \in \mathbb{R}^{1 \times L \times r}$,\quad
+  $B_t    \in \mathbb{R}^{1 \times L \times N}$,\quad
+  $C_t    \in \mathbb{R}^{1 \times L \times N}$
+\State $[\,\Delta_\mathrm{raw},\; B_t,\; C_t\,]
+       \gets \mathrm{split}\!\left(\mathbf{x},\;[r,\,N,\,N],\;\dim{=}{-1}\right)$
+\State $\Delta_t \gets \log\!\left(1 + e^{\,\Delta_\mathrm{raw}}\right)$
+       \Comment{softplus; guarantees $\Delta_t > 0$; ZOH discretization is intentionally omitted}
+\State \Return $\Delta_t,\; B_t,\; C_t$
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{PoolDocumentSpan}}
+\begin{algorithmic}[1]
+\Require
+  $\Delta_t \in \mathbb{R}^{1 \times L \times r}$,\;
+  $B_t    \in \mathbb{R}^{1 \times L \times N}$,\;
+  $C_t    \in \mathbb{R}^{1 \times L \times N}$: selectivity matrices from one layer;
+  separator position $p \in \{0,\ldots,L{-}1\}$
+\Ensure
+  scalar relevance scores $s_{\Delta},\; s_{B},\; s_{C} \in \mathbb{R}_{\geq 0}$
+\State $\mathrm{start} \gets p + 1$
+\If{$\mathrm{start} \geq L$}
+  \State $\mathrm{start} \gets \max(0,\; L - 1)$
+         \Comment{fallback: document span was truncated; use last token}
+\EndIf
+\State $\bar\Delta \gets \mathrm{Mean}\!\left(\Delta_t[0,\;\mathrm{start}{:}L,\;:],\;\dim{=}0\right)
+       \in \mathbb{R}^{r}$
+       \Comment{mean over document-span tokens}
+\State $\bar{B}    \gets \mathrm{Mean}\!\left(B_t   [0,\;\mathrm{start}{:}L,\;:],\;\dim{=}0\right)
+       \in \mathbb{R}^{N}$
+\State $\bar{C}    \gets \mathrm{Mean}\!\left(C_t   [0,\;\mathrm{start}{:}L,\;:],\;\dim{=}0\right)
+       \in \mathbb{R}^{N}$
+\State $s_{\Delta} \gets \mathrm{Mean}(\bar\Delta)$
+       \Comment{scalar: mean across $r$ dt\_rank features}
+\State $s_{B}    \gets \|\bar{B}\|_2$
+       \Comment{L2 norm of mean-pooled $B_t$}
+\State $s_{C}    \gets \|\bar{C}\|_2$
+       \Comment{L2 norm of mean-pooled $C_t$}
+\State \Return $s_{\Delta},\; s_{B},\; s_{C}$
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{CaptureXProj}}
+\begin{algorithmic}[1]
+\Require
+  model $\mathcal{M}$ (HuggingFace \texttt{MambaForCausalLM}, eager path);
+  input token ids $x \in \mathbb{Z}^{1 \times L}$;
+  selected layer indices $\mathcal{L} = \{l_1 < l_2 < \cdots < l_k\}$
+\Ensure
+  $\mathrm{storage}$: mapping
+  $l \mapsto \mathbf{x}^{(l)}_\mathrm{proj} \in \mathbb{R}^{1 \times L \times (r+2N)}$
+  for each $l \in \mathcal{L}$
+\State $\mathrm{storage} \gets \{\}$;\quad
+       $\mathrm{handles} \gets [\,]$;\quad
+       $l_{\mathrm{deep}} \gets \max(\mathcal{L})$
+\For{each $l \in \mathcal{L}$}
+  \State $m \gets \mathcal{M}.\texttt{backbone.layers}[l].\texttt{mixer.x\_proj}$
+  \State Define $\mathrm{hook}_{l}$:
+         $\bigl(\,\mathrm{storage}[l] \gets \mathrm{output.detach}()$;\;
+         \textbf{if} $l = l_{\mathrm{deep}}$ \textbf{raise} \textsc{StopForward}$\,\bigr)$
+  \State $\mathrm{handles} \mathrel{+}= \bigl[m.\texttt{register\_forward\_hook}(\mathrm{hook}_{l})\bigr]$
+\EndFor
+\State \textbf{try:}\; $\mathcal{M}(x,\;\texttt{use\_cache}{=}\mathrm{False})$
+\State \textbf{except} \textsc{StopForward}:\; \textbf{pass}
+       \Comment{expected; selective scan never executes}
+\State \textbf{finally:} remove every handle in $\mathrm{handles}$
+\If{$\mathrm{storage} = \{\}$}
+  \State \textbf{raise} \texttt{RuntimeError}
+         \Comment{hook never fired: fused kernel path detected}
+\EndIf
+\State \Return $\mathrm{storage}$
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{ScoreInputIds}}
+\begin{algorithmic}[1]
+\Require
+  input token ids $x \in \mathbb{Z}^{1 \times L}$;
+  separator position $p$ (or \texttt{None});
+  layer indices $\mathcal{L}$;
+  model config $(r,\,N)$
+\Ensure
+  per-matrix relevance scores
+  $\bigl\{\texttt{"delta"} \mapsto s_{\Delta},\;
+           \texttt{"B"}     \mapsto s_{B},\;
+           \texttt{"C"}     \mapsto s_{C}\bigr\}$
+\State \textbf{if} $p = \texttt{None}$ \textbf{then}
+       $p \gets \text{index of first \texttt{eos\_token\_id} in } x[0]$
+\State $\mathrm{storage} \gets \Call{CaptureXProj}{\mathcal{M},\, x,\, \mathcal{L}}$
+\State $\mathrm{acc}_\Delta \gets [\,]$;\quad
+       $\mathrm{acc}_B \gets [\,]$;\quad
+       $\mathrm{acc}_C \gets [\,]$
+\For{each $l \in \mathcal{L}$}
+  \State $\bigl(\Delta_t^{(l)},\, B_t^{(l)},\, C_t^{(l)}\bigr)
+         \gets \Call{SplitXProj}{\mathrm{storage}[l],\; r,\; N}$
+  \State $\bigl(s_{\Delta}^{(l)},\, s_{B}^{(l)},\, s_{C}^{(l)}\bigr)
+         \gets \Call{PoolDocumentSpan}{\Delta_t^{(l)},\, B_t^{(l)},\, C_t^{(l)},\, p}$
+  \State append $s_{\Delta}^{(l)},\; s_{B}^{(l)},\; s_{C}^{(l)}$
+         to $\mathrm{acc}_\Delta,\; \mathrm{acc}_B,\; \mathrm{acc}_C$
+\EndFor
+\State $s_{\Delta} \gets \mathrm{Mean}(\mathrm{acc}_\Delta)$;\quad
+       $s_{B}    \gets \mathrm{Mean}(\mathrm{acc}_B)$;\quad
+       $s_{C}    \gets \mathrm{Mean}(\mathrm{acc}_C)$
+       \Comment{equal-weight mean across $|\mathcal{L}|$ selected layers}
+\State \Return
+  $\bigl\{\texttt{"delta"}: s_{\Delta},\;
+           \texttt{"B"}:     s_{B},\;
+           \texttt{"C"}:     s_{C}\bigr\}$
+\end{algorithmic}
+\end{algorithm}
+
+\end{document}

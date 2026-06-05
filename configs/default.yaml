@@ -1,0 +1,36 @@
+# Default configuration for the training-free Mamba reranker.
+# All experiments are reproducible: see `seed` below (Gu & Dao 2023; Cormack et al. 2009).
+
+seed: 42
+
+model:
+  # HuggingFace eager-path Mamba checkpoint. The GPT-NeoX tokenizer ships with this model.
+  name: "state-spaces/mamba-370m-hf"
+  # "auto" -> cuda if available else cpu. Use "cpu" to force the eager (slow) path.
+  device: "auto"
+  dtype: "float32"
+
+extraction:
+  # null -> auto-select [n//3, n//2, 2n//3] (early-mid, mid, late-mid layers).
+  layer_indices: null
+  max_length: 512
+  separator: "<|endoftext|>"
+  # Documents per forward pass. Increase for faster throughput; VRAM scales linearly.
+  batch_size: 1
+
+rrf:
+  # Cormack, Clarke & Buettcher (2009) default.
+  k: 60
+
+evaluation:
+  mrr_cutoffs: [10, 100, 1000]
+  ndcg_cutoffs: [10, 100, 1000]
+  metrics: ["MRR@10", "MRR@100", "NDCG@10", "NDCG@100"]
+
+ablation:
+  # null_query placeholder text and resample count for the neutral-baseline experiments
+  # (analogous to ICR content-free calibration, Chen et al. 2025).
+  null_query_text: "N/A"
+  resample_count: 10
+
+results_dir: "results"

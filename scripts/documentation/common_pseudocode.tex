@@ -1,0 +1,105 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1.2in]{geometry}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+
+\section*{Shared Pipeline Helpers \quad (\texttt{scripts/\_common.py})}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{RunScoringPipeline}}
+\begin{algorithmic}[1]
+\Require
+  extractor $\mathcal{E}$;\;
+  queries \& candidates
+  $\mathcal{C} = \{q_i \mapsto (q_i^{\mathrm{text}},\; [(d_k, t_k)]_k)\}$
+\Ensure
+  per-query rankings
+  $\Pi = \{q_i \mapsto \{\texttt{"rank\_delta"}:\mathcal{R}_\Delta^{(i)},\,
+                         \texttt{"rank\_B"}:\mathcal{R}_B^{(i)},\,
+                         \texttt{"rank\_C"}:\mathcal{R}_C^{(i)}\}\}$;\;
+  VRAM log $V = [\{q_i, m_k, v_i\}]$ where $m_k$ is the candidate count
+  and $v_i$ is peak VRAM in MB
+\State $\mathrm{scorer} \gets \texttt{DocumentScorer}(\mathcal{E})$;\quad
+       $\mathrm{ranker} \gets \texttt{PerMatrixRanker}()$
+\State $\Pi \gets \{\}$;\quad $V \gets [\,]$
+\For{each $q_i \in \mathcal{C}$}
+  \State $(q^{\mathrm{text}},\, \mathrm{cands}) \gets \mathcal{C}[q_i]$
+  \State reset VRAM peak counter on $\mathcal{E}$
+  \State $\mathcal{S} \gets \mathrm{scorer}.\Call{ScoreCandidates}{q^{\mathrm{text}},\; \mathrm{cands}}$
+  \State $\Pi[q_i] \gets \mathrm{ranker}.\Call{RankAll}{\mathcal{S}}$
+  \State $V.\mathrm{append}\!\left(\{q_i,\; |\mathrm{cands}|,\;
+         \mathcal{E}.\mathrm{peak\_memory\_mb}()\}\right)$
+\EndFor
+\State \Return $(\Pi,\; V)$
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{BuildFullRun}}
+\begin{algorithmic}[1]
+\Require
+  per-query rankings $\Pi$;\; RRF fuser $\mathcal{F}$
+\Ensure
+  headline run $\mathcal{R} = \{q_i \mapsto \{d_k \mapsto f_{ik}\}\}$
+  fusing all three matrices
+\State $\mathcal{R} \gets \{\}$
+\For{each $q_i \in \Pi$}
+  \State $\mathrm{chosen} \gets
+         \{r_j \mapsto \Pi[q_i][r_j] \mid
+           r_j \in \{\texttt{"rank\_delta"},\;\texttt{"rank\_B"},\;\texttt{"rank\_C"}\}\}$
+  \State $\mathcal{R}[q_i] \gets
+         \{d_k \mapsto f \mid (d_k, f) \in \mathcal{F}.\Call{RRFRank}{\mathrm{chosen}}\}$
+\EndFor
+\State \Return $\mathcal{R}$
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{RunFullExperiment}}
+\begin{algorithmic}[1]
+\Require
+  extractor $\mathcal{E}$;\;
+  queries \& candidates $\mathcal{C}$;\;
+  qrels $\mathcal{Q}$;\;
+  query pool $P$;\;
+  config dict $\xi$;\;
+  dataset label string
+\Ensure
+  full ablation table $\mathcal{T}$
+  (side effects: prints metrics, writes \texttt{ablation\_table.csv} and \texttt{vram\_log.csv})
+\State $\mathcal{F} \gets \texttt{ReciprocalRankFusion}(k = \xi[\texttt{"rrf"}][\texttt{"k"}])$
+\State $\mathcal{E}_{\mathrm{val}} \gets \texttt{Evaluator}(
+         \xi[\texttt{"evaluation"}][\texttt{"mrr\_cutoffs"}],\;
+         \xi[\texttt{"evaluation"}][\texttt{"ndcg\_cutoffs"}])$
+\State $(\Pi,\; V) \gets \Call{RunScoringPipeline}{\mathcal{E},\; \mathcal{C}}$
+\State $\mathcal{R}^* \gets \Call{BuildFullRun}{\Pi,\; \mathcal{F}}$
+       \Comment{headline run: all three matrices fused}
+\State print $\mathcal{E}_{\mathrm{val}}.\Call{Evaluate}{\mathcal{Q},\; \mathcal{R}^*}$
+\State $\mathrm{runner} \gets \texttt{AblationRunner}(\mathcal{F},\; \mathcal{E}_{\mathrm{val}})$
+\State $\mathcal{T} \gets \mathrm{runner}.\Call{RunFusionAblations}{\Pi,\; \mathcal{Q}}$
+\If{not $\xi[\texttt{"ablation"}][\texttt{"skip\_baselines"}]$}
+  \State $\mathcal{T}[\texttt{"null\_query"}] \gets
+         \mathrm{runner}.\Call{RunNullQuery}{\texttt{DocumentScorer}(\mathcal{E}),\; \mathcal{C},\; \mathcal{Q},\; \xi[\texttt{"ablation"}][\texttt{"null\_query\_text"}]}$
+  \State $\mathcal{T}[\texttt{"resample\_query"}] \gets
+         \mathrm{runner}.\Call{RunResampleQuery}{\texttt{DocumentScorer}(\mathcal{E}),\; \mathcal{C},\; P,\; \mathcal{Q},\;
+           \xi[\texttt{"ablation"}][\texttt{"resample\_count"}],\;
+           \xi[\texttt{"seed"}]}$
+\EndIf
+\State print $\mathcal{T}$
+\State write \texttt{ablation\_table.csv} from $\mathcal{T}$;\quad
+       write \texttt{vram\_log.csv} from $V$
+\State \Return $\mathcal{T}$
+\end{algorithmic}
+\end{algorithm}
+
+\end{document}

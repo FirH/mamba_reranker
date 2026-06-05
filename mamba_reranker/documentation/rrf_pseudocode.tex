@@ -1,0 +1,54 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1.2in]{geometry}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+
+\section*{Reciprocal Rank Fusion \quad (\texttt{rrf.py})}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{RRFFuse}}
+\begin{algorithmic}[1]
+\Require
+  rankings $\mathcal{R} = \{r_j \mapsto \{d_i \mapsto \rho_{ij}\}\}_{j}$
+  where $\rho_{ij}$ is the 1-based rank of document $d_i$ under ranker $r_j$;
+  damping constant $k \in \mathbb{Z}_{>0}$ (default $k = 60$)
+\Ensure
+  RRF score mapping $\mathcal{F} = \{d_i \mapsto f_i\}$
+\State $\mathcal{F} \gets \mathrm{defaultdict}(0.0)$
+\For{each ranker $r_j \in \mathcal{R}$}
+  \For{each $(d_i,\, \rho_{ij}) \in \mathcal{R}[r_j]$}
+    \State $\mathcal{F}[d_i] \mathrel{+}= \dfrac{1}{k + \rho_{ij}}$
+           \Comment{Cormack et al.\ (2009): $\mathrm{RRF}(d) = \sum_j \frac{1}{k + \rho_j(d)}$}
+  \EndFor
+\EndFor
+\State \Return $\mathcal{F}$
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{RRFRank}}
+\begin{algorithmic}[1]
+\Require
+  rankings $\mathcal{R}$ (same format as \textsc{RRFFuse});
+  damping constant $k$
+\Ensure
+  list of $(d_i, f_i)$ pairs sorted by descending RRF score
+\State $\mathcal{F} \gets \Call{RRFFuse}{\mathcal{R},\; k}$
+\State $\mathrm{result} \gets
+       \mathrm{sort}\!\left(\mathcal{F}.\mathrm{items}(),\;
+         \mathrm{key} = (-f_i,\; d_i)\right)$
+       \Comment{descending score; ascending doc\_id breaks ties deterministically}
+\State \Return $\mathrm{result}$
+\end{algorithmic}
+\end{algorithm}
+
+\end{document}

@@ -1,0 +1,89 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1.2in]{geometry}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+
+\section*{Candidate Scoring and Per-Matrix Ranking \quad (\texttt{scorer.py})}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{ScoreCandidates}}
+\begin{algorithmic}[1]
+\Require
+  query string $q$;
+  candidates $\mathcal{C} = [(d_1, t_1),\ldots,(d_m, t_m)]$
+  where $d_i$ is a document identifier and $t_i$ is the document text;
+  extractor $\mathcal{E}$
+\Ensure
+  list of \texttt{CandidateScore} records
+  $\mathcal{S} = [(\hat{d}_i, s_{\Delta,i}, s_{B,i}, s_{C,i})]_{i=1}^{m}$
+\State $\mathcal{S} \gets [\,]$
+\For{each $(d_i, t_i) \in \mathcal{C}$}
+  \State $\{\texttt{"delta"}: s_{\Delta},\;
+             \texttt{"B"}:     s_{B},\;
+             \texttt{"C"}:     s_{C}\}
+         \gets \mathcal{E}.\Call{ScorePair}{q,\, t_i}$
+  \State $\mathcal{S}.\mathrm{append}\bigl(\texttt{CandidateScore}(d_i,\, s_{\Delta},\, s_{B},\, s_{C})\bigr)$
+\EndFor
+\State \Return $\mathcal{S}$
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{RankBy}}
+\begin{algorithmic}[1]
+\Require
+  score mapping $\mathcal{S} = \{d_i \mapsto \sigma_i\}$;
+  flag $\mathrm{descending} \in \{\mathrm{True},\, \mathrm{False}\}$
+\Ensure
+  rank mapping $\mathcal{R} = \{d_i \mapsto \rho_i\}$ with 1-based ranks
+\State $\mathrm{sign} \gets -1$ \textbf{if} $\mathrm{descending}$ \textbf{else} $+1$
+\State $\mathrm{ordered} \gets
+       \mathrm{sort}\!\left(\mathcal{S}.\mathrm{items}(),\;
+         \mathrm{key} = (\mathrm{sign} \cdot \sigma_i,\; d_i)\right)$
+       \Comment{primary: score; secondary: doc\_id for deterministic tie-break}
+\State $\mathcal{R} \gets
+       \bigl\{d_i \mapsto \rho \;\big|\;
+         (\rho,\, (d_i,\, \_)) \in \mathrm{enumerate}(\mathrm{ordered},\, \mathrm{start}{=}1)\bigr\}$
+\State \Return $\mathcal{R}$
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{RankAll}}
+\begin{algorithmic}[1]
+\Require
+  list of \texttt{CandidateScore} records
+  $\mathcal{S} = [(d_i, s_{\Delta,i}, s_{B,i}, s_{C,i})]_{i=1}^{m}$
+\Ensure
+  per-matrix rank mappings
+  $\bigl\{
+    \texttt{"rank\_delta"} \mapsto \mathcal{R}_\Delta,\;
+    \texttt{"rank\_B"}     \mapsto \mathcal{R}_B,\;
+    \texttt{"rank\_C"}     \mapsto \mathcal{R}_C
+  \bigr\}$
+\State $S_\Delta \gets \{d_i \mapsto s_{\Delta,i} \mid i=1,\ldots,m\}$
+\State $S_B    \gets \{d_i \mapsto s_{B,i}    \mid i=1,\ldots,m\}$
+\State $S_C    \gets \{d_i \mapsto s_{C,i}    \mid i=1,\ldots,m\}$
+\State $\mathcal{R}_\Delta \gets \Call{RankBy}{S_\Delta,\; \mathrm{descending}{=}\mathrm{True}}$
+\State $\mathcal{R}_B    \gets \Call{RankBy}{S_B,    \; \mathrm{descending}{=}\mathrm{True}}$
+\State $\mathcal{R}_C    \gets \Call{RankBy}{S_C,    \; \mathrm{descending}{=}\mathrm{True}}$
+\State \Return
+  $\bigl\{
+    \texttt{"rank\_delta"}: \mathcal{R}_\Delta,\;
+    \texttt{"rank\_B"}:     \mathcal{R}_B,\;
+    \texttt{"rank\_C"}:     \mathcal{R}_C
+  \bigr\}$
+\end{algorithmic}
+\end{algorithm}
+
+\end{document}

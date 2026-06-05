@@ -1,0 +1,54 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1.2in]{geometry}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+
+\section*{Query-Document Tokenization \quad (\texttt{extractor.py})}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{Tokenize}}
+\begin{algorithmic}[1]
+\Require
+  query string $q$;\;
+  document string $d$;\;
+  separator $\mathrm{sep}$ (default: \texttt{<|endoftext|>});\;
+  tokenizer $\mathcal{T}$ (GPT-NeoX);\;
+  maximum sequence length $L_{\max}$
+\Ensure
+  input token ids $x \in \mathbb{Z}^{1 \times L}$,\quad $L \leq L_{\max}$
+\State $s \gets q \mathbin{\|} \text{``\,''} \mathbin{\|} \mathrm{sep} \mathbin{\|} \text{``\,''} \mathbin{\|} d$
+       \Comment{concatenate with spaces around the separator}
+\State $x \gets \mathcal{T}(s,\;\texttt{max\_length}{=}L_{\max},\;\texttt{truncation}{=}\mathrm{True},\;\texttt{return\_tensors}{=}\text{``pt''})[\texttt{"input\_ids"}]$
+       \Comment{right-side truncation preserves query and separator; document tail is trimmed}
+\State \Return $x$
+\end{algorithmic}
+\end{algorithm}
+
+% ---------------------------------------------------------------------------
+\begin{algorithm}[H]
+\caption{\textsc{FindSep}}
+\begin{algorithmic}[1]
+\Require
+  input token ids $x \in \mathbb{Z}^{1 \times L}$;\;
+  separator token id $t_{\mathrm{sep}}$
+\Ensure
+  separator position $p \in \{0,\ldots,L{-}1\}$
+\State $\mathcal{P} \gets \{i : x[0,i] = t_{\mathrm{sep}}\}$
+\If{$\mathcal{P} = \emptyset$}
+  \State \textbf{raise} \texttt{ValueError}
+         \Comment{\texttt{<|endoftext|>} not found; input was not formatted correctly}
+\EndIf
+\State \Return $\min(\mathcal{P})$
+       \Comment{first occurrence; query and separator are always left of any truncation boundary}
+\end{algorithmic}
+\end{algorithm}
+
+\end{document}
