@@ -54,8 +54,7 @@ def input_ids():
 
 def test_default_layer_selection(tiny_model):
     extractor = MambaProjectionExtractor(tiny_model, device="cpu")
-    # [n//3, n//2, 2n//3] for n=6 -> [2, 3, 4].
-    assert extractor.layer_indices == [2, 3, 4]
+    assert extractor.layer_indices == list(range(N_LAYERS))
     assert extractor.dt_rank == DT_RANK
     assert extractor.d_state == D_STATE
 

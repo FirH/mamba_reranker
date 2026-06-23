@@ -383,6 +383,7 @@ def load_real_queries_candidates(
     dataset_id: str,
     top_k: int = 1000,
     limit: int | None = None,
+    skip: int = 0,
     run_file: str | Path | None = None,
 ) -> tuple[QueriesCandidates, Qrels, list[str]]:
     """Load queries, candidate sets, and qrels for a real ir_datasets dataset.
@@ -412,6 +413,8 @@ def load_real_queries_candidates(
 
     docstore = dataset.docs_store()  # O(1) lookup index (pklz4 B-tree) for retrieving passage text by doc_id without scanning the corpus
     selected = [qid for qid in qrels if qid in candidates and qid in queries]  # intersection: only keep queries that have qrels, at least one candidate, AND a query string
+    if skip:
+        selected = selected[skip:]
     if limit is not None:
         selected = selected[:limit]  # cap the query set before docstore lookups to avoid paying per-doc I/O cost for queries we will discard
 

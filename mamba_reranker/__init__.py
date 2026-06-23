@@ -12,6 +12,7 @@ References:
 """
 
 from mamba_reranker.ablation import AblationRunner
+from mamba_reranker.cache import CacheRecord, build_query_cache, iter_cache, load_cache, save_cache
 from mamba_reranker.evaluator import Evaluator
 from mamba_reranker.extractor import (
     MambaProjectionExtractor,
@@ -21,10 +22,12 @@ from mamba_reranker.extractor import (
 )
 from mamba_reranker.pair_builder import Pair, PairBuilder
 from mamba_reranker.rrf import ReciprocalRankFusion
+from mamba_reranker.runner import ScoringRunner, hash_config
 from mamba_reranker.scorer import CandidateScore, DocumentScorer, PerMatrixRanker
 
 __all__ = [
     "AblationRunner",
+    "CacheRecord",
     "CandidateScore",
     "DocumentScorer",
     "Evaluator",
@@ -33,8 +36,14 @@ __all__ = [
     "PairBuilder",
     "PerMatrixRanker",
     "ReciprocalRankFusion",
+    "ScoringRunner",
     "StopForwardException",
+    "build_query_cache",
+    "hash_config",
+    "iter_cache",
+    "load_cache",
     "pool_document_span",
+    "save_cache",
     "split_x_proj",
 ]
 

@@ -1,0 +1,10 @@
+config_id: "baseline_delta_C"
+matrices: ["delta", "C"]
+reduce:
+  delta: "mean"
+  B: "l2norm"
+  C: "l2norm"
+normalize: "identity"
+aggregate: "arithmetic_mean"
+layers: [16, 24, 32]
+rrf_k: 60

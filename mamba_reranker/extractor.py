@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 
@@ -119,6 +120,54 @@ def _pool_document_span_batch(
         pooled_delta.mean(dim=-1).tolist(),
         pooled_b.norm(dim=-1).tolist(),
         pooled_c.norm(dim=-1).tolist(),
+    )
+
+
+def _pool_vectors_batch(
+    delta: torch.Tensor,
+    b_t: torch.Tensor,
+    c_t: torch.Tensor,
+    sep_positions: list[int],
+    seq_lengths: list[int],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Pool doc-span vectors for a batch; returns full vectors (not scalars).
+
+    Unlike :func:`_pool_document_span_batch`, this function retains the full
+    ``dt_rank`` / ``d_state`` feature dimension for later cache-based scoring.
+
+    Args:
+        delta: Shape ``(batch, seq_len, dt_rank)``.
+        b_t:   Shape ``(batch, seq_len, d_state)``.
+        c_t:   Shape ``(batch, seq_len, d_state)``.
+        sep_positions: Separator index per sample.
+        seq_lengths: Actual (non-padded) token count per sample.
+
+    Returns:
+        Tuple ``(pooled_delta, pooled_B, pooled_C, doc_span_lens)`` as float32
+        numpy arrays of shapes ``(batch, dt_rank)``, ``(batch, d_state)``,
+        ``(batch, d_state)``, and int32 ``(batch,)`` respectively.
+    """
+    batch_size, seq_len, _ = delta.shape
+    mask = torch.zeros(batch_size, seq_len, dtype=torch.bool, device=delta.device)
+    for i in range(batch_size):
+        start = sep_positions[i] + 1
+        end = int(seq_lengths[i])
+        if start >= end:
+            start = max(0, end - 1)
+        mask[i, start:end] = True
+
+    doc_span_lens = mask.sum(dim=1).cpu().numpy().astype(np.int32)  # (batch,)
+    mask_f = mask.unsqueeze(-1).float()
+    count = mask_f.sum(dim=1).clamp(min=1.0)
+    pooled_delta = (delta * mask_f).sum(dim=1) / count  # (batch, dt_rank)
+    pooled_b = (b_t * mask_f).sum(dim=1) / count        # (batch, d_state)
+    pooled_c = (c_t * mask_f).sum(dim=1) / count        # (batch, d_state)
+
+    return (
+        pooled_delta.contiguous().detach().cpu().float().numpy(),
+        pooled_b.contiguous().detach().cpu().float().numpy(),
+        pooled_c.contiguous().detach().cpu().float().numpy(),
+        doc_span_lens,
     )
 
 
@@ -508,3 +557,76 @@ class MambaProjectionExtractor:
             Dict ``{"delta": float, "B": float, "C": float}``.
         """
         return self.score_batch(query, [document])[0]
+
+    @torch.no_grad()
+    def extract_vectors_batch(
+        self,
+        query: str,
+        documents: list[str],
+        pool_mode: str = "mean",
+    ) -> list[dict]:
+        """Extract per-layer pooled vectors for a batch of documents.
+
+        Captures the full ``(n_layers, dt_rank)`` / ``(n_layers, d_state)`` arrays
+        instead of collapsing to scalars, enabling post-hoc scoring experiments from a
+        cache without re-running the model.
+
+        Args:
+            query: Query text (shared across all documents).
+            documents: Document texts.
+            pool_mode: ``"mean"`` (default) pools over the document span.
+                ``"per_token"`` is reserved for a later session and raises
+                :exc:`NotImplementedError` if requested.
+
+        Returns:
+            List of dicts, one per document, each containing:
+              ``"pooled_delta"``: float32 ndarray ``(n_layers, dt_rank)``
+              ``"pooled_B"``:     float32 ndarray ``(n_layers, d_state)``
+              ``"pooled_C"``:     float32 ndarray ``(n_layers, d_state)``
+              ``"doc_span_len"``: int — number of doc-span tokens pooled
+        """
+        if pool_mode != "mean":
+            raise NotImplementedError(
+                "pool_mode='per_token' is reserved for a later session. "
+                "Only pool_mode='mean' is implemented."
+            )
+        input_ids, attention_mask = self.tokenize_batch(query, documents)
+        input_ids = input_ids.to(self.device)
+        attention_mask = attention_mask.to(self.device)
+
+        sep_positions = self._find_sep_batch(input_ids)
+        seq_lengths = attention_mask.sum(dim=1).tolist()
+
+        storage = self._capture(input_ids)
+
+        batch_n = len(documents)
+        delta_per_layer: list[np.ndarray] = []
+        b_per_layer: list[np.ndarray] = []
+        c_per_layer: list[np.ndarray] = []
+        doc_span_lens: np.ndarray | None = None
+
+        for idx in self.layer_indices:
+            delta, b_t, c_t = split_x_proj(storage[idx], self.dt_rank, self.d_state)
+            pd, pb, pc, lens = _pool_vectors_batch(
+                delta, b_t, c_t, sep_positions, [int(l) for l in seq_lengths]
+            )
+            delta_per_layer.append(pd)   # (batch, dt_rank)
+            b_per_layer.append(pb)       # (batch, d_state)
+            c_per_layer.append(pc)       # (batch, d_state)
+            if doc_span_lens is None:
+                doc_span_lens = lens
+
+        # Stack list of (batch, dim) arrays along new axis 1 -> (batch, n_layers, dim)
+        pooled_delta = np.stack(delta_per_layer, axis=1)  # (batch, n_layers, dt_rank)
+        pooled_B = np.stack(b_per_layer, axis=1)          # (batch, n_layers, d_state)
+        pooled_C = np.stack(c_per_layer, axis=1)          # (batch, n_layers, d_state)
+
+        return [
+            {
+                "pooled_delta": pooled_delta[i],
+                "pooled_B": pooled_B[i],
+                "pooled_C": pooled_C[i],
+                "doc_span_len": int(doc_span_lens[i]),
+            }
+            for i in range(batch_n)
+        ]

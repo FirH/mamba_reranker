@@ -3,6 +3,14 @@
 
 seed: 42
 
+# Document-scoring path.
+#   "baseline"            — existing Δ/B/C per-matrix pipeline (default).
+#   "implicit_attn"       — rung-1 outside-scan re-derivation (scoring.implicit_attn).
+#   "implicit_attn_rung2" — rung-2 in-scan capture control (scoring.implicit_attn_rung2);
+#                           methodological control only, not part of the proposed system.
+# Additive flag: non-matching values never import the new modules.
+scoring_mode: "baseline"
+
 model:
   # HuggingFace eager-path Mamba checkpoint. The GPT-NeoX tokenizer ships with this model.
   name: "state-spaces/mamba-370m-hf"
@@ -16,7 +24,7 @@ extraction:
   max_length: 512
   separator: "<|endoftext|>"
   # Documents per forward pass. Increase for faster throughput; VRAM scales linearly.
-  batch_size: 8
+  batch_size: 32
 
 rrf:
   # Cormack, Clarke & Buettcher (2009) default.
