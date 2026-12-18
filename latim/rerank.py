@@ -13,7 +13,7 @@ Reference: Pitorro & Treviso, *LaTIM*, ACL 2025 (arXiv:2502.15612).
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import torch
 
@@ -71,6 +71,7 @@ def latim_layer_scores(
     cij_method: str = "c2",
     block_mode: str = "mean",
     topk: int = 5,
+    scorer: Literal["latim", "attonly"] = "latim",
 ) -> dict[int, float]:
     """Score one ``(query, document)`` pair on every target layer.
 
@@ -85,6 +86,12 @@ def latim_layer_scores(
         cij_method: ``C_ij`` reduction (``"c2"`` default; see :mod:`latim.aggregate`).
         block_mode: ``Doc × Query`` block aggregator (see :func:`block_aggregate`).
         topk: ``k`` for the ``"topk_mean"`` block aggregator.
+        scorer: ``"latim"`` (default — full ``att → yij → cij`` contribution path, byte-identical
+            to before this flag existed) or ``"attonly"`` (component ablation from
+            ``docs/attn_only_spec.md``: score the raw implicit-attention block directly via
+            ``cij_att = ‖att‖₂`` over ``d_inner``, **skipping** ``token_contributions_block`` —
+            i.e. LaTIM minus the ``Z/Φ/W_o`` wrapping). ``"attonly"`` is intentionally **not**
+            faithful to the mixer output (spec §3); ``cij_method`` is ignored for it.
 
     Returns:
         ``{layer_index: document_score}``.
@@ -103,13 +110,21 @@ def latim_layer_scores(
         nhs = layer.norm(hidden_states[ell].to(layer.norm.weight.dtype))
         dec = compute_ABC(layer.mixer, nhs)
         att = attention_block(dec.dA, dec.dB, dec.C, rows, cols)       # (|Doc|, |Q|, d_inner)
-        # Off-diagonal Doc×Query block: no diagonal skip term (D omitted, spec §2c note).
-        yij = token_contributions_block(
-            att, dec.phi, dec.gate, layer.mixer.out_proj.weight, rows, cols, D=None
-        )                                                             # (|Doc|, |Q|, d_model)
-        cij = cij_from_contributions(yij, method=cij_method)          # (|Doc|, |Q|)
+        if scorer == "attonly":
+            # att-only ablation (docs/attn_only_spec.md §0a/§2): collapse the d_inner axis
+            # of the raw att block with the same ℓ₂ that cij_from_contributions("c2") uses on
+            # yij's d_model axis, skipping token_contributions_block entirely. block_aggregate
+            # is reused verbatim.
+            cij = torch.linalg.vector_norm(att, ord=2, dim=2)         # ‖att‖₂ ; (|Doc|, |Q|)
+        else:
+            # Off-diagonal Doc×Query block: no diagonal skip term (D omitted, spec §2c note).
+            yij = token_contributions_block(
+                att, dec.phi, dec.gate, layer.mixer.out_proj.weight, rows, cols, D=None
+            )                                                         # (|Doc|, |Q|, d_model)
+            cij = cij_from_contributions(yij, method=cij_method)      # (|Doc|, |Q|)
+            del yij
         scores[ell] = block_aggregate(cij, block_mode, topk=topk)
-        del nhs, dec, att, yij, cij
+        del nhs, dec, att, cij
     return scores
 
 
@@ -148,6 +163,7 @@ class LatimReranker:
         cij_method: str = "c2",
         block_mode: str = "mean",
         topk: int = 5,
+        scorer: Literal["latim", "attonly"] = "latim",
         separator: str = "<|endoftext|>",
         max_length: int = 512,
         document_first: bool = False,
@@ -162,6 +178,8 @@ class LatimReranker:
             cij_method: ``C_ij`` reduction (``"c2"`` ℓ₂ default).
             block_mode: ``Doc × Query`` block aggregator (``"mean"`` default).
             topk: ``k`` for the ``"topk_mean"`` block aggregator.
+            scorer: ``"latim"`` (default, full contribution path) or ``"attonly"`` (raw
+                implicit-attention ablation; see :func:`latim_layer_scores`).
             separator: Query/document separator.
             max_length: Tokenizer truncation length.
             document_first: Build ``{document} <sep> {query}`` instead (input-order ablation).
@@ -173,6 +191,7 @@ class LatimReranker:
         self.cij_method = cij_method
         self.block_mode = block_mode
         self.topk = topk
+        self.scorer = scorer
         self.separator = separator
         self.max_length = max_length
         self.document_first = document_first
@@ -226,6 +245,7 @@ class LatimReranker:
             cij_method=self.cij_method,
             block_mode=self.block_mode,
             topk=self.topk,
+            scorer=self.scorer,
         )
         return combine_layers(layer_scores, self.layers, self.combine)
 

@@ -65,6 +65,38 @@ CONFIGS = {
         "layers":    "all",
         "rrf_k":     60,
     },
+    "delta_B": {
+        "matrices":  ["delta", "B"],
+        "reduce":    {"delta": "mean", "B": "l2norm"},
+        "normalize": "rank_perquery",
+        "aggregate": "arithmetic_mean",
+        "layers":    "all",
+        "rrf_k":     60,
+    },
+    "B_only": {
+        "matrices":  ["B"],
+        "reduce":    {"B": "l2norm"},
+        "normalize": "rank_perquery",
+        "aggregate": "arithmetic_mean",
+        "layers":    "all",
+        "rrf_k":     60,
+    },
+    "B_C": {
+        "matrices":  ["B", "C"],
+        "reduce":    {"B": "l2norm", "C": "l2norm"},
+        "normalize": "rank_perquery",
+        "aggregate": "arithmetic_mean",
+        "layers":    "all",
+        "rrf_k":     60,
+    },
+    "C_only": {
+        "matrices":  ["C"],
+        "reduce":    {"C": "l2norm"},
+        "normalize": "rank_perquery",
+        "aggregate": "arithmetic_mean",
+        "layers":    "all",
+        "rrf_k":     60,
+    },
 }
 
 BM25_MRR10_REFERENCE = 0.1074  # from floor check, required beside every reranker number

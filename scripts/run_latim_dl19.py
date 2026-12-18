@@ -55,6 +55,31 @@ def _checkpoint_path(shard: tuple[int, int] | None) -> Path:
 # ---------------------------------------------------------------------------
 
 
+def load_dl19_eval_data():
+    """Load DL-19 queries, qrels, and the BM25 reference run from ir_datasets.
+
+    Returns ``(dataset, queries, qrels, bm25_run)``. The BM25 run scores each query's
+    scoreddocs by descending first-stage rank (``len - rank``), matching the reference
+    used throughout the Chapter 6 drivers — single source so the floor never drifts (§7).
+    """
+    import ir_datasets
+
+    dataset = ir_datasets.load(DATASET_ID)
+    queries = {q.query_id: q.text for q in dataset.queries_iter()}
+    qrels: dict[str, dict[str, int]] = {}
+    for qr in dataset.qrels_iter():
+        qrels.setdefault(qr.query_id, {})[qr.doc_id] = int(qr.relevance)
+
+    bm25_run: dict[str, dict[str, float]] = {}
+    bm25_by_query: dict[str, list[tuple[int, str]]] = {}
+    for pos, sd in enumerate(dataset.scoreddocs_iter()):
+        bm25_by_query.setdefault(sd.query_id, []).append((pos, sd.doc_id))
+    for qid, items in bm25_by_query.items():
+        ordered = sorted(items, key=lambda x: x[0])
+        bm25_run[qid] = {d: float(len(ordered) - r) for r, (_, d) in enumerate(ordered)}
+    return dataset, queries, qrels, bm25_run
+
+
 def parse_layers(spec: str) -> list[int]:
     """Parse ``"16-32"`` (half-open range) or ``"24"`` or ``"16,20,24"`` into indices."""
     spec = spec.strip()
@@ -110,8 +135,13 @@ def score_candidates_per_layer(
     max_length: int,
     document_first: bool,
     device,
+    scorer: str = "latim",
 ) -> dict[str, dict[str, float]]:
-    """Return ``{doc_id: {str(layer): score}}`` for one query's candidates."""
+    """Return ``{doc_id: {str(layer): score}}`` for one query's candidates.
+
+    ``scorer`` selects ``"latim"`` (default, full contribution path) or ``"attonly"`` (raw
+    implicit-attention ablation; see :func:`latim.rerank.latim_layer_scores`).
+    """
     out: dict[str, dict[str, float]] = {}
     for doc_id, text in candidates:
         input_ids = tokenize_pair(
@@ -120,7 +150,7 @@ def score_candidates_per_layer(
         spans = span_indices(input_ids, tokenizer.eos_token_id)
         layer_scores = latim_layer_scores(
             model, input_ids, spans, layers,
-            cij_method=cij_method, block_mode=block_mode, topk=topk,
+            cij_method=cij_method, block_mode=block_mode, topk=topk, scorer=scorer,
         )
         out[doc_id] = {str(ell): float(s) for ell, s in layer_scores.items()}
     return out
@@ -314,21 +344,7 @@ def main() -> None:
 
     # ---- Load dataset (always needed for evaluation) ----
     print("Loading ir_datasets …")
-    import ir_datasets
-
-    dataset = ir_datasets.load(DATASET_ID)
-    queries = {q.query_id: q.text for q in dataset.queries_iter()}
-    qrels: dict[str, dict[str, int]] = {}
-    for qr in dataset.qrels_iter():
-        qrels.setdefault(qr.query_id, {})[qr.doc_id] = int(qr.relevance)
-
-    bm25_run: dict[str, dict[str, float]] = {}
-    bm25_by_query: dict[str, list[tuple[int, str]]] = {}
-    for pos, sd in enumerate(dataset.scoreddocs_iter()):
-        bm25_by_query.setdefault(sd.query_id, []).append((pos, sd.doc_id))
-    for qid, items in bm25_by_query.items():
-        ordered = sorted(items, key=lambda x: x[0])
-        bm25_run[qid] = {d: float(len(ordered) - r) for r, (_, d) in enumerate(ordered)}
+    dataset, queries, qrels, bm25_run = load_dl19_eval_data()
 
     # ---- Merge-only mode: no model, just combine shard checkpoints + evaluate ----
     if args.merge_shards is not None:

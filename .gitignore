@@ -15,9 +15,22 @@ cache/
 
 # Run artifacts
 logs/
+*.log
 results/checkpoints/
+*.json
+*.jsonl
+*.csv
 *.md
 
 # Ablation study generated outputs
 ablation study/
 ablation_study_tables/
+
+# Keep the skewness plot data so the notebook is reproducible
+!skewness_plot/data/*.json
+!skewness_plot/**/*.md
+!token_interaction_plot/data/*.csv
+!token_interaction_plot/**/*.md
+
+# Local notes
+docs/

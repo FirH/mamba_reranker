@@ -370,6 +370,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--reset", action="store_true", help="Ignore checkpoint and restart.")
     p.add_argument("--seed", type=int, default=RAND_SEED,
                    help="RNG seed for reference-doc sampling.")
+    p.add_argument("--eval-only", action="store_true",
+                   help="Skip model loading and scoring; evaluate from existing checkpoint.")
     return p.parse_args()
 
 
@@ -396,15 +398,6 @@ def main() -> None:
         bm25_run[qid] = {did: float(len(sorted_items) - r)
                          for r, (_, did) in enumerate(sorted_items)}
 
-    print("Opening docstore …")
-    docstore = dataset.docs_store()
-
-    # ---- Cache paths ----
-    all_query_paths = sorted(CACHE_DIR.glob("*.npz"), key=lambda p: p.name)
-    if not all_query_paths:
-        raise FileNotFoundError(f"No cache files in {CACHE_DIR}.")
-    print(f"Found {len(all_query_paths)} cached queries.")
-
     # ---- Load Config A results ----
     if not CONFIG_A_CHECKPOINT.exists():
         raise FileNotFoundError(
@@ -417,100 +410,112 @@ def main() -> None:
     null_a: dict[str, dict[str, float]] = ckpt_a.get("null", {})
     print(f"Loaded Config A: {len(real_a)} queries from {CONFIG_A_CHECKPOINT}.")
 
-    # ---- Model ----
-    print("Loading model …")
-    extractor = MambaProjectionExtractor.from_pretrained(
-        "state-spaces/mamba-370m-hf",
-        max_length=512,
-        separator="<|endoftext|>",
-        device=args.device,
-        dtype="float32",
-        batch_size=args.batch_size,
-    )
-    layer_static = _build_layer_static(
-        extractor.model, extractor.layer_indices, extractor.device
-    )
-
-    # JIT warmup.
-    print("JIT warmup …")
-    dev = extractor.device
-    _d_inner = extractor.model.backbone.layers[0].mixer.dt_proj.out_features
-    _A, _w, _b = layer_static[extractor.layer_indices[0]]
-    _delta = F.softplus(
-        F.linear(
-            torch.zeros(8, extractor.dt_rank, device=dev),
-            _w, _b,
-        ).view(1, 8, _d_inner)
-    )
-    _fused_scan(
-        _delta,
-        torch.zeros(1, 8, extractor.d_state, device=dev),
-        torch.zeros(1, 8, extractor.d_state, device=dev),
-        _A,
-        torch.ones(1, 8, device=dev),
-    )
-    print("JIT compiled.")
-
-    # ---- Build reference pool (candidates across ALL queries) ----
-    print("Building reference pool (tokenizing all candidates) …")
-    all_candidates: dict[str, list[tuple[str, str]]] = {}  # {qid: [(doc_id, doc_text)]}
-    for cache_path in all_query_paths:
-        qid = cache_path.stem
-        cache_data = np.load(cache_path, allow_pickle=True)
-        doc_ids_cached = [str(d) for d in cache_data["doc_ids"]]
-        pool: list[tuple[str, str]] = []
-        for doc_id in doc_ids_cached:
-            try:
-                pool.append((doc_id, docstore.get(doc_id).text))
-            except KeyError:
-                pass
-        all_candidates[qid] = pool
-    print(f"  Pool built: {sum(len(v) for v in all_candidates.values())} docs across "
-          f"{len(all_candidates)} queries.")
-
-    # ---- Config B scoring loop ----
+    # ---- Load Config B checkpoint ----
     state = {} if args.reset else _load_checkpoint()
     real_b: dict[str, dict[str, float]] = state.get("real_b", {})
     null_lm: dict[str, dict[str, float]] = state.get("null_lm", {})
-    if real_b:
-        print(f"Resuming Config B: {len(real_b)} queries already scored.")
+    print(f"Loaded Config B checkpoint: {len(real_b)} real_b, {len(null_lm)} null_lm queries.")
 
-    for cache_path in all_query_paths:
-        qid = cache_path.stem
-        if qid in real_b and qid in null_lm:
-            continue
+    if not args.eval_only:
+        print("Opening docstore …")
+        docstore = dataset.docs_store()
 
-        query_text = queries.get(qid, "")
-        if not query_text:
-            print(f"  [SKIP] {qid}: no query text.")
-            continue
+        # ---- Cache paths ----
+        all_query_paths = sorted(CACHE_DIR.glob("*.npz"), key=lambda p: p.name)
+        if not all_query_paths:
+            raise FileNotFoundError(f"No cache files in {CACHE_DIR}.")
+        print(f"Found {len(all_query_paths)} cached queries.")
 
-        candidates = all_candidates.get(qid, [])
-        if not candidates:
-            print(f"  [SKIP] {qid}: no candidates.")
-            continue
+        # ---- Model ----
+        print("Loading model …")
+        extractor = MambaProjectionExtractor.from_pretrained(
+            "state-spaces/mamba-370m-hf",
+            max_length=512,
+            separator="<|endoftext|>",
+            device=args.device,
+            dtype="float32",
+            batch_size=args.batch_size,
+        )
+        layer_static = _build_layer_static(
+            extractor.model, extractor.layer_indices, extractor.device
+        )
 
-        # Reference docs from all OTHER queries.
-        other_pool: list[tuple[str, str]] = [
-            doc for other_qid, docs in all_candidates.items()
-            if other_qid != qid
-            for doc in docs
-        ]
+        # JIT warmup.
+        print("JIT warmup …")
+        dev = extractor.device
+        _d_inner = extractor.model.backbone.layers[0].mixer.dt_proj.out_features
+        _A, _w, _b = layer_static[extractor.layer_indices[0]]
+        _delta = F.softplus(
+            F.linear(
+                torch.zeros(8, extractor.dt_rank, device=dev),
+                _w, _b,
+            ).view(1, 8, _d_inner)
+        )
+        _fused_scan(
+            _delta,
+            torch.zeros(1, 8, extractor.d_state, device=dev),
+            torch.zeros(1, 8, extractor.d_state, device=dev),
+            _A,
+            torch.ones(1, 8, device=dev),
+        )
+        print("JIT compiled.")
 
-        print(f"  Config B qid={qid} ({len(candidates)} docs) …", flush=True)
-        with torch.no_grad():
-            if qid not in real_b:
-                real_b[qid] = _score_candidates_config_b(
-                    extractor, query_text, candidates, layer_static, args.batch_size
-                )
-            if qid not in null_lm:
-                null_lm[qid] = _null_lm_scores(
-                    extractor, query_text, candidates, other_pool,
-                    layer_static, args.batch_size, rng,
-                )
+        # ---- Build reference pool (candidates across ALL queries) ----
+        print("Building reference pool (tokenizing all candidates) …")
+        all_candidates: dict[str, list[tuple[str, str]]] = {}  # {qid: [(doc_id, doc_text)]}
+        for cache_path in all_query_paths:
+            qid = cache_path.stem
+            cache_data = np.load(cache_path, allow_pickle=True)
+            doc_ids_cached = [str(d) for d in cache_data["doc_ids"]]
+            pool: list[tuple[str, str]] = []
+            for doc_id in doc_ids_cached:
+                try:
+                    pool.append((doc_id, docstore.get(doc_id).text))
+                except KeyError:
+                    pass
+            all_candidates[qid] = pool
+        print(f"  Pool built: {sum(len(v) for v in all_candidates.values())} docs across "
+              f"{len(all_candidates)} queries.")
 
-        _save_checkpoint({"real_b": real_b, "null_lm": null_lm})
-        print(f"    → saved ({len(real_b)}/{len(all_query_paths)} done).", flush=True)
+        if real_b:
+            print(f"Resuming Config B: {len(real_b)} queries already scored.")
+
+        for cache_path in all_query_paths:
+            qid = cache_path.stem
+            if qid in real_b and qid in null_lm:
+                continue
+
+            query_text = queries.get(qid, "")
+            if not query_text:
+                print(f"  [SKIP] {qid}: no query text.")
+                continue
+
+            candidates = all_candidates.get(qid, [])
+            if not candidates:
+                print(f"  [SKIP] {qid}: no candidates.")
+                continue
+
+            # Reference docs from all OTHER queries.
+            other_pool: list[tuple[str, str]] = [
+                doc for other_qid, docs in all_candidates.items()
+                if other_qid != qid
+                for doc in docs
+            ]
+
+            print(f"  Config B qid={qid} ({len(candidates)} docs) …", flush=True)
+            with torch.no_grad():
+                if qid not in real_b:
+                    real_b[qid] = _score_candidates_config_b(
+                        extractor, query_text, candidates, layer_static, args.batch_size
+                    )
+                if qid not in null_lm:
+                    null_lm[qid] = _null_lm_scores(
+                        extractor, query_text, candidates, other_pool,
+                        layer_static, args.batch_size, rng,
+                    )
+
+            _save_checkpoint({"real_b": real_b, "null_lm": null_lm})
+            print(f"    → saved ({len(real_b)}/{len(all_query_paths)} done).", flush=True)
 
     # ---- Evaluate ----
     scored_qids = sorted(

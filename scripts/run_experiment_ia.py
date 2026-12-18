@@ -153,6 +153,7 @@ def aggregate_fracs(per_channel_frac: list[float]) -> dict[str, float]:
     return {
         "mean": float(vals.mean()),
         "max": float(vals.max()),
+        "min": float(vals.min()),
         "frac_above_0.1": float((vals > 0.1).mean()),
         "frac_above_0.01": float((vals > 0.01).mean()),
     }
@@ -371,21 +372,23 @@ def main() -> None:
     print("\n" + "="*70)
     print("Per-layer aggregate metrics (mean over 3 pairs)")
     print("="*70)
-    print(f"{'Layer':>6}  {'mean_frac':>10}  {'max_frac':>10}  {'frac>0.1':>10}")
-    print(f"  {'-'*52}")
+    print(f"{'Layer':>6}  {'mean_frac':>10}  {'max_frac':>10}  {'min_frac':>10}  {'frac>0.1':>10}")
+    print(f"  {'-'*64}")
 
     agg_per_layer: dict[int, dict] = {}
     for idx in layer_indices:
         means = [r["layer_metrics"][str(idx)]["mean"] for r in all_results]
         maxs = [r["layer_metrics"][str(idx)]["max"] for r in all_results]
+        mins = [r["layer_metrics"][str(idx)]["min"] for r in all_results]
         f01 = [r["layer_metrics"][str(idx)]["frac_above_0.1"] for r in all_results]
         agg_per_layer[idx] = {
             "mean_across_pairs": float(np.mean(means)),
             "max_across_pairs": float(np.mean(maxs)),
+            "min_across_pairs": float(np.mean(mins)),
             "frac_above_0.1_across_pairs": float(np.mean(f01)),
         }
         print(f"  {idx:>4}   {np.mean(means):>10.4f}  {np.mean(maxs):>10.4f}  "
-              f"{np.mean(f01):>10.4f}")
+              f"{np.mean(mins):>10.4f}  {np.mean(f01):>10.4f}")
 
     # Overall summary.
     all_mean_fracs = [v["mean_across_pairs"] for v in agg_per_layer.values()]
@@ -445,7 +448,7 @@ def _write_report(
         "",
         f"**Date:** 2026-06-18  ",
         f"**Dataset:** TREC DL-19 — 3 representative (query, document) pairs  ",
-        f"**Model:** `state-spaces/mamba-370m-hf` (48 layers, d_inner=1024, d_state=16)  ",
+        f"**Model:** `state-spaces/mamba-370m-hf` (48 layers, d_inner=2048, d_state=16)  ",
         f"**Channels sampled per layer:** {n_channels} (seed={seed})  ",
         f"**Config:** A only — `{{query}} <eos> {{document}}`, matching rung-1/rung-2 setup  ",
         "",
@@ -484,15 +487,17 @@ def _write_report(
         "- `mean_frac`: mean over doc rows × sampled channels of "
         "|mass on query cols| / |total mass|",
         "- `max_frac`: max over sampled channels of `mean_frac`",
+        "- `min_frac`: min over sampled channels of `mean_frac`",
         "- `frac_channels>0.1`: fraction of sampled channels with `mean_frac > 0.1`",
         "",
-        "| Layer | mean_frac | max_frac | frac_channels>0.1 |",
-        "|------:|----------:|---------:|------------------:|",
+        "| Layer | mean_frac | max_frac | min_frac | frac_channels>0.1 |",
+        "|------:|----------:|---------:|---------:|------------------:|",
     ]
     for idx, m in sorted(agg_per_layer.items()):
         lines.append(
             f"| {idx} | {m['mean_across_pairs']:.4f} | "
             f"{m['max_across_pairs']:.4f} | "
+            f"{m['min_across_pairs']:.4f} | "
             f"{m['frac_above_0.1_across_pairs']:.4f} |"
         )
 
